@@ -1,6 +1,7 @@
 // Separation of concerns: API-filen get_settings.js håndterer data hentet fra databasen - mellemmand mellem frontend og backend (get_settings.php). indstillinger.js håndterer frontend.
 
 import { fetchSettings } from '../api/get_settings.js';
+import { addSettings } from '../api/add_settings.js';
 import { updateSettings } from '../api/update_settings.js';
 import { updateSettingTypes } from '../api/update_settings.js';
 import { deleteSettings } from '../api/delete_settings.js';
@@ -109,7 +110,7 @@ function renderTab() {
   const items = settingsData?.[activeKey] || [];
   const meta = TAB_LABELS[activeKey];
   if(!meta) return;
-
+  
   // Tjek om vi er på "settings"-fanen eller en af de andre tabeller
   if (activeKey === 'settings') {
     // --- RENDER CHECKBOXE FOR "SETTINGS" ---
@@ -270,14 +271,11 @@ function initSettingsActions() {
 }
 
 function renderColorPicker(containerId, selectedColor) {
-  console.log("ContainerID: " + containerId);
-  console.log("SelectedColor: ", selectedColor);
+
   const container = document.getElementById(containerId);
   if (!container) return;
-  console.log("Prøver at finde:", selectedColor, COLOR_PALETTE[selectedColor]);
   container.innerHTML = Object.entries(COLOR_PALETTE).map(([name, color]) => {
     const checked = selectedColor && color.bg === COLOR_PALETTE[selectedColor].bg ? ' checked' : '';
-    console.log("Checked = " + checked);
     return `<label class="color-picker__swatch">` +
       `<input type="radio" name="${containerId}-color" value="${name}" class="color-picker__input"${checked}>` +
       `<span class="color-picker__circle" style="background-color:${color.bg}"></span>` +
@@ -313,14 +311,15 @@ async function confirmDelete() {
   const modal = document.getElementById('settings-delete-modal');
   if (!modal) return;
   const id = Number(modal.getAttribute('data-delete-id'));
-  const items = settingsData[activeKey];
+  const itemname = settingsData[activeKey].find((i) => i.id === id).name;
 
   try {
       const result = await deleteSettings(TAB_LABELS[activeKey].table, id);
       
       if (result === true) {
           closeDeleteModal();
-          showBottomMessage(`${TAB_LABELS[activeKey].singular} er blevet slettet.`, 'success');
+          showBottomMessage(`${TAB_LABELS[activeKey].singular} "${itemname}" er blevet slettet.`, 'success');
+          settingsData = await fetchSettings(); 
           renderTab();
       } else {
         
@@ -415,7 +414,7 @@ try {
     
     if (result === true) {
         closeEditModal();
-        showBottomMessage(TAB_LABELS[activeKey].singular + ' er opdateret', 'success');
+        showBottomMessage(TAB_LABELS[activeKey].singular + ' "' + item.name + '" er opdateret', 'success');
         
         // Hent data igen uden at loade siden om (activeKey bevares automatisk!)
         settingsData = await fetchSettings();
@@ -474,7 +473,7 @@ function closeCreateModal() {
   document.body.classList.remove('modal-open');
 }
 
-function handleCreateSubmit() {
+async function handleCreateSubmit() {
   const nameInput = document.getElementById('create-settings-name');
   if (!nameInput || !nameInput.value.trim()) {
     alert('Navn er et påkrævet felt.');
@@ -483,16 +482,49 @@ function handleCreateSubmit() {
   }
   const meta = TAB_LABELS[activeKey];
   const items = settingsData[activeKey];
-  const newId = items.length ? Math.max(...items.map((i) => i.id)) + 1 : 1;
-  const entry = { id: newId, name: nameInput.value.trim(), color: getSelectedColor('create-settings-color-picker') || COLOR_PALETTE.red };
+  const color = getSelectedColor('create-settings-color-picker') || COLOR_PALETTE.red;
+  const name = nameInput.value.trim();
+  let desc = '';
   if (meta.hasDesc) {
     const descInput = document.getElementById('create-settings-desc');
-    entry.desc = descInput ? descInput.value.trim() : '';
+    desc = descInput ? descInput.value.trim() : '';
   }
-  items.push(entry);
-  closeCreateModal();
+
+  const colorKey = Object.entries(COLOR_PALETTE)
+  .find(([, value]) => value.bg === color.bg)?.[0] ?? 'red'; // Fallback til 'red' hvis ikke fundet
+
+  const label = TAB_LABELS[activeKey].singular;
+
+  let result;
+
+  try {
+    result = await addSettings(
+      TAB_LABELS[activeKey].table,
+      name,
+      desc,
+      colorKey
+    );
+  } catch (error) {
+    showBottomMessage('Der opstod en uventet fejl: ' + error, 'error');
+    return;
+  }
+
+  if (result === true) {
+    closeCreateModal();
+    showBottomMessage(`${label} oprettet`, 'success');
+    settingsData = await fetchSettings(); 
+
+    setTimeout(() => {
+      renderTab();
+    }, 2000);
+  } else {
+    const errorSuffix = result?.error ? ` (${result.error})` : '';
+    showBottomMessage(`Der opstod en fejl ved opdatering af ${label}.${errorSuffix}`, 'error');
+    closeCreateModal();
+  }
+
   renderTab();
-  alert(`${meta.singular} oprettet:\nNavn: ${entry.name}`);
+
 }
 
 function initCreateModal() {
@@ -660,7 +692,7 @@ async function handleSaveFeature() {
         }
     }
   try {
-    console.log("Tilføjer feature med version:", document.getElementById('create-release').value, "og beskrivelse:", document.getElementById('create-description').value);
+   
         const result = await addFeature(document.getElementById('create-release').value, document.getElementById('create-description').value);
 
         if (result === true) {
